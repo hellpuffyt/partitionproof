@@ -60,7 +60,7 @@ def lines(rows):
 
 
 def with_java(name, rows):
-    # 2.3.1, because newer Java clients start with an ApiVersions request that this mock answers wrongly.
+    # 2.3.1, because 3.8.1, 3.9.1 and 4.1.0 could not write to this mock. See the engineering journal.
     jars = f"{work}/kafka-clients-2.3.1.jar:{work}/slf4j.jar"
     command = [java, "-cp", jars, HERE / "Produce.java", server, name]
     subprocess.run(command, input=lines(rows), text=True, check=True, timeout=90)

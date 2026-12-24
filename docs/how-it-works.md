@@ -15,6 +15,9 @@
 With more than 2,000 placements, the search looks at a sample of 2,000. The names found are then checked against
 all placements.
 
+The search is quick when a name fits. The worst case, a topic that nothing explains, took 2 seconds with 1,000
+partitions and 26 with 10,000, which is the highest count accepted.
+
 ## Smaller partition counts
 
 When partitions are added, old records stay where they were. They still fit the old count, so the output shows

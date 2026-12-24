@@ -19,7 +19,7 @@ OK, CRASH, NO_ANSWER, PROBLEM = 0, 1, 2, 3  # Python itself exits 1 on a crash, 
 EXIT_CODES = """exit codes:
   0  one partitioner, with the current partition count, explains every record with a key
   1  partitionproof itself failed
-  2  no answer: bad input, or too few keys to name a partitioner
+  2  no answer: bad input, too few keys, or no known partitioner fits
   3  problem found: keys in more than one partition, or placements one partitioner does not explain"""
 
 
@@ -270,12 +270,12 @@ class Report:
 
 def positive(text: str) -> int:
     value = int(text)
-    if not 2 <= value <= 100_000:
+    if not 2 <= value <= 10_000:
         raise ValueError
     return value
 
 
-positive.__name__ = "partition count from 2 to 100000"
+positive.__name__ = "partition count from 2 to 10000"
 
 
 def parser() -> argparse.ArgumentParser:

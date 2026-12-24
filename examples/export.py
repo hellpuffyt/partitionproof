@@ -8,9 +8,14 @@ It joins no consumer group and commits nothing. For a cluster with a login, add 
 
 import sys
 
-from confluent_kafka import Consumer, KafkaException, TopicPartition
+from confluent_kafka import Consumer, KafkaError, KafkaException, TopicPartition
 
-CONFIG = {"group.id": "partitionproof-export", "enable.auto.commit": False, "auto.offset.reset": "error"}
+CONFIG = {
+    "group.id": "partitionproof-export",
+    "enable.auto.commit": False,
+    "auto.offset.reset": "error",
+    "enable.partition.eof": True,
+}
 
 
 def main(servers: str, topic: str) -> None:
@@ -26,14 +31,15 @@ def main(servers: str, topic: str) -> None:
             continue
         partition.offset = start
         consumer.assign([partition])
-        # The position also moves over offsets that hold no record, such as compacted ones.
-        while consumer.position([partition])[0].offset < end:
+        while True:
             message = consumer.poll(1)
             if message is None:
                 continue
             if message.error():
+                if message.error().code() == KafkaError._PARTITION_EOF:
+                    break
                 raise KafkaException(message.error())
-            if message.offset() >= end:
+            if message.offset() >= end:  # written after this export started
                 break
             key = message.key()
             length = -1 if key is None else len(key)

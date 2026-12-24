@@ -1,12 +1,14 @@
 # partitionproof
 
-Two services write the same key to one Kafka topic, and it lands in two partitions: the clients hash keys
-differently. No error appears, but the order of that key's records is lost and joins miss some of them.
+Two services write the same key to one Kafka topic, their clients hash it differently, and it lands in two
+partitions without any error.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/mixed-dark.png">
-  <img src="docs/images/mixed-light.png" width="700" alt="partitionproof orders.txt --partitions 12 prints: Found 2 partitioners: murmur2, crc32. 91 of 298 keys in more than one partition. murmur2 is the default of the Java client and was seen from 1 December. crc32 is the default of librdkafka and was seen from 14 December. Then it lists customer-9088 in partitions 0 and 10, and more keys.">
+  <img src="docs/images/mixed-light.png" width="700" alt="partitionproof orders.txt --partitions 12 --show 3 prints: Found 2 partitioners: murmur2, crc32. 91 of 298 keys in more than one partition. murmur2 is the default of the Java client and was seen from 1 December. crc32 is the default of librdkafka and was seen from 14 December. Then it lists customer-9088 in partitions 0 and 10, and more keys.">
 </picture>
+
+Then Kafka no longer keeps that key's records in order, and joins miss some of them.
 
 partitionproof reads the keys and partitions of records that are already in the topic. It names the
 partitioners that explain them, lists every key that is in more than one partition, and shows which keys
@@ -62,7 +64,7 @@ their old records stay where they are:
 |---|---|
 | 0 | One partitioner, with the current partition count, explains every record with a key. |
 | 1 | partitionproof itself failed. This is never a finding. |
-| 2 | No answer: bad input, or too few keys. |
+| 2 | No answer: bad input, too few keys, or no known partitioner fits. |
 | 3 | Problem found: keys in more than one partition, or placements that one partitioner does not explain. |
 
 ## How it works
@@ -110,7 +112,7 @@ Checked on 24 December 2026.
 | Tool | What it does | Difference |
 |---|---|---|
 | [Kafbat UI](https://github.com/kafbat/kafka-ui) | Browses messages; its topic analysis estimates the number of unique keys in each partition | Does not say which keys are in two partitions, or why. |
-| [AKHQ](https://akhq.io/), [Redpanda Console](https://github.com/redpanda-data/console) | Browse topics, show partitions and lag | Their feature lists name no check of key placement. Redpanda Console lets you choose a partitioner when you produce. |
+| [AKHQ](https://akhq.io/), [Redpanda Console](https://github.com/redpanda-data/console) | Browse topics, show partitions and lag | Their feature lists name no check of key placement. |
 | [murmur2](https://github.com/thimmwork/murmur2), [murmur2-partitioner](https://github.com/vuza/murmur2-partitioner) | Compute the hash or partition of one key | You must already know which hash was used. |
 | [key_distribution_analyzer](https://github.com/j3-signalroom/kafka_cluster-topic-key_distribution_analyzer-tool) | Compares partitioning strategies on generated keys, to find skew | Does not identify who wrote an existing topic. |
 | [Confluent's article](https://www.confluent.io/blog/standardized-hashing-across-java-and-non-java-producers/) | Explains the fault and how to set `partitioner` | Not a tool. Read it to fix the producers. |

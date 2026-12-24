@@ -4,7 +4,7 @@ Decisions, rejected approaches and evidence for version 0.1.0, 24 December 2026.
 
 ## 1. Is there room for this tool?
 
-- 17 searches of GitHub repositories, with separate words such as `kafka partitioner mismatch`, `kafka murmur2
+- 18 searches of GitHub repositories, with separate words such as `kafka partitioner mismatch`, `kafka murmur2
   crc32` and `kafka copartition`. The nearest results compute the hash of one key, or study skew on generated
   keys. None infers a partitioner. PyPI has no package named partitionproof.
 - The feature lists of AKHQ, Kafbat UI and Redpanda Console were read. None names such a check. Kafbat's
@@ -37,11 +37,13 @@ The same test showed a limit. Of the three writers, the first one named was give
 - `tests/vectors.json`: 121 keys, 6 partition counts and 18 partitioners, answered by the clients' own code.
 - `examples/` and `tests/mixed.*`: written by Kafka's Java producer, confluent-kafka and kafkajs to the mock
   cluster inside librdkafka, on 127.0.0.1. The timestamps are made up.
-- That mock answers the first request of Java clients from 2.4 on with a wrong throttle time, so they wait for 19
-  minutes. The Java records were therefore written by version 2.3.1. The partitioner code of 4.1.0 is covered by
-  the vectors.
+- Java clients 4.1.0, 3.9.1 and 3.8.1 could not write to that mock. Their log shows that they read a throttle time
+  of 1,179,648 ms from its answer to their first request, and then found no usable broker. Version 2.3.1 worked, so
+  it wrote the Java records. The partitioner code of 4.1.0 is covered by the vectors.
 - kcat, built from its master branch, exported the same topics. Its files had the same records as those of
   `examples/export.py`, including null keys and a key with a newline.
+- `examples/export.py` stops at the end of each partition, or at the end it saw when it started. The mock has no
+  compacted or transactional topics, so those were not tried.
 
 ## 4. Decisions
 
@@ -51,7 +53,17 @@ The same test showed a limit. Of the three writers, the first one named was give
 - **One input format, with lengths.** Line-based and JSON exports damage keys that hold newlines or other bytes.
 - **No connection to Kafka.** It would bring a dependency, credentials and a risk to a live cluster.
 
-## 5. Left out
+## 5. Test results
+
+On macOS 27 on Apple silicon, `pytest` in a fresh clone: 104 passed, which is 85 tests of the program and 19 runs
+of the fault suite (18 faults, each caught, and one unbroken copy). Run with Python 3.10 and 3.14.
+
+The first run of the fault suite found three gaps in the tests. A record without its last newline and the counts per
+partitioner were not checked, and one condition in the search made no difference, so it was removed.
+
+Not run yet: Linux, and CI on GitHub.
+
+## 6. Left out
 
 Comparing two topics for a join (run it on both and compare the names), key encodings, other clients' own hashes,
 and repair.
