@@ -12,7 +12,7 @@ from typing import Any
 from partitionproof import __version__
 from partitionproof.export import BadInput, read
 from partitionproof.hashes import PARTITIONERS
-from partitionproof.infer import Fit, Placement, keys_needed, name_partitioners
+from partitionproof.infer import SAMPLE, Fit, Placement, keys_needed, name_partitioners, number_rule
 
 OK, CRASH, NO_ANSWER, PROBLEM = 0, 1, 2, 3  # Python itself exits 1 on a crash, so 1 never means a finding
 
@@ -122,16 +122,34 @@ class Report:
         ]
         self.split = {k: sorted(v) for k, v in self.by_key.items() if len(v) > 1}
 
-        self.moving: list[tuple[bytes, int]] | None = None
+        self.moving: list[tuple[bytes, int, int]] | None = None
+        self.if_instead: dict[str, int] = {}
         if plan is not None:
-            names = {fit.partitioner.name for fit in self.fits}
-            if len(names) != 1 or self.unexplained:
-                raise BadInput(
-                    "--plan needs a topic that one partitioner explains completely. Run without it first"
-                )
-            number = self.fits[0].partitioner.number
-            targets = ((key, number(key) % plan) for key in self.by_key)
-            self.moving = [(key, target) for key, target in targets if self.by_key[key] != [target]]
+            self.make_plan(plan)
+
+    def make_plan(self, plan: int) -> None:
+        if len({fit.partitioner.name for fit in self.fits}) != 1 or self.unexplained:
+            raise BadInput(
+                "--plan needs a topic that one partitioner explains completely. Run without it first"
+            )
+        chosen = self.fits[0].partitioner
+        counts = [fit.partitions for fit in self.fits]
+        target = {key: chosen.number(key) % plan for key in self.by_key}
+        for other in PARTITIONERS:
+            if other is chosen:
+                continue
+            if all(any(other.number(k) % c == at for c in counts) for k, at in self.seen):
+                different = sum(other.number(key) % plan != at for key, at in target.items())
+                if different and other.clients:
+                    raise BadInput(
+                        f"no plan: {chosen.name} or {other.name} can have written this topic. With {plan} "
+                        f"partitions they differ for {different:,} of {plural(len(target), 'key')}. "
+                        "Check which partitioner your producers use"
+                    )
+                if different:
+                    self.if_instead[other.name] = different
+        today = ((key, chosen.number(key) % self.count) for key in self.by_key)
+        self.moving = [(key, now, target[key]) for key, now in today if now != target[key]]
 
     @property
     def exit_code(self) -> int:
@@ -151,6 +169,8 @@ class Report:
             needed = keys_needed(self.count)
             if keys < needed:
                 why = f"{plural(keys, 'key')} cannot prove it. {self.count} partitions need {needed}."
+            elif number_rule(list(self.seen)[:SAMPLE], self.count, min(keys, SAMPLE)):
+                why = "The partition follows the number in the key. On such keys a hash cannot be proven."
             else:
                 why = "No partitioner on the list explains these placements."
             return f"{why} {split}" if self.split else f"No answer: {why}"
@@ -185,13 +205,14 @@ class Report:
                 f"  {seen.span()}",
             ]
             if fit.partitions < self.count:
-                out.append(f"  the topic has {self.count} partitions now, so these date from before it grew")
+                out.append(f"  you gave --partitions {self.count}, so one of these is true:")
+                out.append("  the topic grew, a producer uses an old count, or --partitions is wrong")
         if self.fits:
             out.append("")
         if self.shared:
             out.append(f"{plural(self.shared, 'key placement')} fit more than one of these: writer unknown")
         if self.unexplained:
-            out.append(f"{plural(len(self.unexplained), 'key placement')} fit none of the known partitioners")
+            out.append(f"{plural(len(self.unexplained), 'key placement')} left unexplained")
             if self.fits:
                 out.append(
                     "  the producer set the partition itself, or used a partitioner that is not on the list"
@@ -212,12 +233,18 @@ class Report:
         if self.moving is not None:
             share = 100 * len(self.moving) / len(self.by_key)
             out += ["", f"With {self.plan} partitions, new records of {len(self.moving):,} of "]
-            out[-1] += f"{plural(len(self.by_key), 'key')} ({share:.1f} %) go to another partition:"
-            for key, target in self.moving[:limit]:
-                old = ", ".join(map(str, sorted(self.by_key[key])))
-                out.append(f"  {show(key)}  {old} -> {target}")
+            out[-1] += f"{plural(len(self.by_key), 'key')} ({share:.1f} %) go to another partition than now:"
+            for key, now, target in self.moving[:limit]:
+                out.append(f"  {show(key)}  {now} -> {target}")
             if len(self.moving) > limit:
                 out.append(f"  and {len(self.moving) - limit:,} more. --json lists them all")
+            if self.split:
+                out.append(f"{len(self.split):,} keys are in more than one partition already, and stay so")
+            for name, different in self.if_instead.items():
+                out.append(
+                    f"This plan assumes {self.fits[0].partitioner.name}. With {name}, which no known client"
+                )
+                out.append(f"  ships, it is wrong for {different:,} of {plural(len(self.by_key), 'key')}")
         return "\n".join(line.rstrip() for line in out).replace("\n\n\n", "\n\n").rstrip()
 
     def json(self) -> str:
@@ -263,8 +290,12 @@ class Report:
             ],
         }
         if self.moving is not None:
-            moves = [{**name(k), "from": sorted(self.by_key[k]), "to": to} for k, to in self.moving]
-            data["plan"] = {"partitions": self.plan, "moving_keys": moves}
+            data["plan"] = {
+                "partitions": self.plan,
+                "assumes": self.fits[0].partitioner.name,
+                "if_instead": [{"name": n, "different_keys": d} for n, d in self.if_instead.items()],
+                "moving_keys": [{**name(k), "from": now, "to": to} for k, now, to in self.moving],
+            }
         return json.dumps(data, indent=2)
 
 
@@ -298,6 +329,23 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def write(output: str) -> bool:
+    if sys.stdout is None:
+        print("partitionproof: cannot write the output: standard output is closed", file=sys.stderr)
+        return False
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+    try:
+        print(output)
+        sys.stdout.flush()
+    except OSError as e:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)  # else Python complains again when it exits
+        if not isinstance(e, BrokenPipeError):
+            print(f"partitionproof: cannot write the output: {e.strerror}", file=sys.stderr)
+        return False
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         args = parser().parse_args(argv)
@@ -308,22 +356,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             with open(args.export, "rb") as stream:
                 report = Report(stream, args.partitions, args.plan)
-        if hasattr(sys.stdout, "reconfigure"):
-            sys.stdout.reconfigure(errors="backslashreplace")
         output = report.json() if args.json else report.text(max(args.show, 0))
-        if not args.json and sys.stdout.isatty() and "NO_COLOR" not in os.environ:
+        if not args.json and sys.stdout and sys.stdout.isatty() and "NO_COLOR" not in os.environ:
             verdict, newline, rest = output.partition("\n")
             color = {OK: 32, PROBLEM: 31}.get(report.exit_code, 33)
             output = f"\x1b[{color};1m{verdict}\x1b[0m{newline}{rest}"
-        print(output)
-        sys.stdout.flush()
-        return report.exit_code
+        return report.exit_code if write(output) else CRASH
     except BadInput as e:
         print(f"partitionproof: {e}", file=sys.stderr)
         return NO_ANSWER
-    except BrokenPipeError:
-        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)  # else Python complains again when it exits
-        return CRASH
     except OSError as e:
         print(f"partitionproof: cannot read {args.export!a}: {e.strerror}", file=sys.stderr)
         return NO_ANSWER

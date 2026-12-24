@@ -42,15 +42,18 @@ kcat -C -e -q -b localhost:9092 -t orders -f '%p %T %K %k\n' > orders.txt
 partitionproof orders.txt --partitions 12
 ```
 
-The values are not exported. Without kcat, use [examples/export.py](examples/export.py);
+**The export and the output contain your keys.** Keys can be personal data, such as customer numbers or e-mail
+addresses. Look before you share either. The values are not exported.
+
+Without kcat, use [examples/export.py](examples/export.py);
 [docs/export.md](docs/export.md) describes the format.
 
-Before you add partitions, ask what will move. New records of these keys go to another partition, while
-their old records stay where they are:
+Before you add partitions, ask what will move. New records of these keys go to another partition than today,
+while their old records stay where they are:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/plan-dark.png">
-  <img src="docs/images/plan-light.png" width="700" alt="partitionproof payments.txt --partitions 12 --plan 24 prints: Found murmur2. 0 of 279 keys in more than one partition. With 24 partitions, new records of 145 of 279 keys (52.0 %) go to another partition, followed by the first keys with their old and new partition.">
+  <img src="docs/images/plan-light.png" width="700" alt="partitionproof payments.txt --partitions 12 --plan 24 prints: Found murmur2. 0 of 279 keys in more than one partition. With 24 partitions, new records of 145 of 279 keys (52.0 %) go to another partition than now, followed by the first keys with their partition today and then.">
 </picture>
 
 | Option | Meaning |
@@ -73,9 +76,13 @@ A client computes `hash(key) % partitions`. partitionproof computes this for eac
 partition count up to today's, and compares the result with where each key really is. `murmur2 % 12` in the
 output means murmur2 with 12 partitions.
 
-One key fits a wrong partitioner by luck once in 12 times, but ten keys almost never do. A name is given only
-if luck would explain the match less than once in a million, counting every combination tried. That takes 24
-different keys with 2 partitions, 10 with 6 and 8 with 12. With fewer keys it gives no name.
+With 12 partitions, one key fits a wrong partitioner by luck once in 12 times, but ten keys almost never do. A
+name is given only if luck would explain the match less than once in a million, counting every combination tried.
+That takes 24 different keys with 2 partitions, 10 with 6 and 8 with 12. With fewer keys it gives no name.
+
+This holds when the partitions have nothing to do with the hash. A producer that spreads numbered keys by a rule
+of its own, such as `id % 4`, can imitate a hash. So if a plain rule on the number explains the placements as
+well, no hash is named.
 
 | Name | Used by |
 |---|---|
@@ -100,6 +107,11 @@ different keys with 2 partitions, 10 with 6 and 8 with 12. With fewer keys it gi
   can fit a name.
 - **It sees only what is still in the topic.** Records that were deleted or compacted away are gone.
 - **It sees bytes.** The number 42 as text and as four bytes are two different keys.
+- **Binary keys with a running number are the hard case.** Sarama's FNV-1a and a rule such as `id % 4` can place
+  them alike, above all with 2, 4, 8 or 16 partitions. The tool then gives no answer, even if it was Sarama. A
+  number packed in a way it does not recognise, such as an Avro key, can still lead to a wrong FNV-1a name.
+- **It cannot plan when two clients fit.** If known partitioners agree today but not at the new count, `--plan`
+  refuses and names them. If only a variant that no client ships differs, it says for how many keys.
 - **It repairs nothing.** To fix a topic, set one partitioner in every producer, then copy the records to a new
   topic.
 - **It was not tested against an Apache Kafka broker.** The producers and consumers in the tests are real; the
@@ -131,7 +143,7 @@ pytest
 - Topics written by real clients, where it is known who wrote which key.
 - Healthy topics with one record moved, too few keys, random placement, grown topics, damaged files and hostile
   keys.
-- `tests/test_faults.py` breaks the program in 18 ways and checks that the other tests notice each one.
+- `tests/test_faults.py` breaks the program in 26 ways and checks that the other tests notice each one.
 
 ## Licence
 

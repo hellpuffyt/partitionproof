@@ -3,6 +3,7 @@ import os
 import random
 import re
 import signal
+import struct
 import subprocess
 import sys
 import unicodedata
@@ -186,6 +187,8 @@ def test_partition_count_that_grew(old, new):
 def test_grown_topic_with_no_new_records():
     report = as_json(place("murmur2", 6, keys(200)), 12)
     assert (report["exit_code"], found(report)) == (3, [("murmur2", 6)])
+    out = run(place("murmur2", 6, keys(200)), 12)[1]
+    assert "the topic grew, a producer uses an old count, or --partitions is wrong" in out
 
 
 def test_grown_topic_with_another_writer():
@@ -224,6 +227,53 @@ def test_placement_that_has_nothing_to_do_with_the_key():
         assert name_partitioners([(k, rnd.randrange(2)) for k in ks], count) == []
 
 
+INTEGERS = {
+    "int16": lambda i: struct.pack(">h", i),
+    "int32": lambda i: struct.pack(">i", i),
+    "int64": lambda i: struct.pack(">q", i),
+    "prefix + int32": lambda i: b"\0\0\0\0\7shop" + struct.pack(">i", i),
+    "little-endian": lambda i: struct.pack("<i", i),
+    "text": lambda i: b"%d" % i,
+}
+
+
+@pytest.mark.parametrize("encode", INTEGERS.values(), ids=INTEGERS)
+def test_a_rule_on_the_number_in_the_key_is_not_named_as_a_hash(encode):
+    named = []
+    for count in (2, 3, 4, 6, 8, 12, 15, 16, 32):
+        for ids in (range(30), range(50), range(200), range(5000, 5200), range(0, 400, 2)):
+            for step, start in ((1, 0), (1, 1), (-1, 0), (7, 3), (3, 1)):
+                fits = name_partitioners([(encode(i), (step * i + start) % count) for i in ids], count)
+                named += [(count, ids, step, start, fit.label) for fit in fits]
+    assert named == []
+
+
+def test_a_rule_on_the_number_gives_no_answer_even_with_a_stray_record():
+    lines = [record((i + 1) % 2, struct.pack(">i", i)) for i in range(200)]
+    code, out, _ = run(lines, 2)
+    assert code == 2
+    assert "follows the number in the key" in out
+    assert run(lines, 2, "--plan", "3")[0] == 2
+    lines[5] = record(1, struct.pack(">i", 5))
+    assert as_json(lines, 2)["partitioners"] == []
+
+
+@pytest.mark.parametrize("name", ["murmur2", "crc32", "kafkajs-legacy", "crc32-abs"])
+@pytest.mark.parametrize("encode", INTEGERS.values(), ids=INTEGERS)
+def test_real_hashes_of_integer_keys_are_still_named(name, encode):
+    for count in (3, 6, 12, 16):
+        report = as_json(place(name, count, map(encode, range(1000, 1200))), count)
+        assert (report["exit_code"], found(report)) == (0, [(name, count)])
+
+
+def test_a_single_coincidence_does_not_hide_a_real_hash():
+    # Of 13 running ids, only two share a remainder of 12. If they share a partition too, that is not a rule.
+    for start in range(0, 1300, 13):
+        ks = [struct.pack(">i", i) for i in range(start, start + 13)]
+        placements = [(k, BY_NAME["murmur2"].number(k) % 12) for k in ks]
+        assert [fit.label for fit in name_partitioners(placements, 12)] == ["murmur2 % 12"], start
+
+
 def test_names_that_give_the_same_answer_are_said_to():
     # With a power of two, dropping the sign bit changes nothing.
     report = as_json(place("fnv1a-mask", 16, keys(200)), 16)
@@ -240,9 +290,46 @@ def test_plan_lists_exactly_the_keys_that_move():
     report = as_json(place("crc32", 6, ks), 6, "--plan", "9")
     moving = {bytes.fromhex(m["key_hex"]): (m["from"], m["to"]) for m in report["plan"]["moving_keys"]}
     assert moving == {
-        k: ([zlib.crc32(k) % 6], zlib.crc32(k) % 9) for k in ks if zlib.crc32(k) % 6 != zlib.crc32(k) % 9
+        k: (zlib.crc32(k) % 6, zlib.crc32(k) % 9) for k in ks if zlib.crc32(k) % 6 != zlib.crc32(k) % 9
     }
     assert report["exit_code"] == 0
+
+
+def test_plan_refuses_when_two_clients_agree_today_but_not_later():
+    ks = [b"cust-%d" % i for i in range(400)]
+    lines = place("fnv1a-unsigned", 8, ks)
+    assert run(lines, 8)[0] == 0
+    code, out, err = run(lines, 8, "--plan", "12")
+    assert (code, out) == (2, "")
+    assert "fnv1a-mask or fnv1a-unsigned" in err
+    assert "190 of 400 keys" in err
+    # With 16 partitions both give the same answer again.
+    assert run(lines, 8, "--plan", "16")[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("home_made", "named", "differ"), [("crc32-mask", "crc32", 222), ("murmur2-unsigned", "murmur2", 205)]
+)
+def test_plan_says_what_it_assumes_about_variants_no_client_ships(home_made, named, differ):
+    lines = place(home_made, 8, [b"cust-%d" % i for i in range(400)])
+    code, out, _ = run(lines, 8, "--plan", "12")
+    assert code == 0
+    assert f"This plan assumes {named}. With {home_made}, which" in out
+    assert f"{differ} of 400 keys" in out
+    plan = as_json(lines, 8, "--plan", "12")["plan"]
+    assert {"name": home_made, "different_keys": differ} in plan["if_instead"]
+    assert "assumes" not in run(lines, 8, "--plan", "16")[1]
+
+
+def test_plan_on_a_topic_that_has_already_grown():
+    ks = keys(400)
+    number = BY_NAME["murmur2"].number
+    lines = place("murmur2", 6, ks) + place("murmur2", 12, ks)
+    report = as_json(lines, 12, "--plan", "24")
+    moving = {bytes.fromhex(m["key_hex"]): (m["from"], m["to"]) for m in report["plan"]["moving_keys"]}
+    assert moving == {k: (number(k) % 12, number(k) % 24) for k in ks if number(k) % 12 != number(k) % 24}
+    split = len(report["split_keys"])
+    assert f"{split} keys are in more than one partition already" in run(lines, 12, "--plan", "24")[1]
 
 
 def test_plan_needs_one_partitioner_and_more_partitions():
@@ -361,6 +448,18 @@ def test_a_crash_outside_main_is_not_a_finding(tmp_path):
     env = {**os.environ, "PYTHONPATH": f"{tmp_path}{os.pathsep}{os.environ.get('PYTHONPATH', '')}"}
     command = [sys.executable, "-m", "partitionproof", str(EXAMPLES / "orders.txt"), "--partitions", "12"]
     assert subprocess.run(command, capture_output=True, env=env).returncode == 1
+
+
+def test_output_that_cannot_be_written(tmp_path):
+    command = [sys.executable, "-m", "partitionproof", str(EXAMPLES / "payments.txt"), "--partitions", "12"]
+    done = subprocess.run(["sh", "-c", 'exec "$@" >&-', "sh", *command], capture_output=True)
+    assert done.returncode == 1
+    assert done.stderr == b"partitionproof: cannot write the output: standard output is closed\n"
+
+    # A file size limit of 0 stands in for a full disk.
+    limited = ["sh", "-c", 'ulimit -f 0; out=$1; shift; exec "$@" > "$out"', "sh", str(tmp_path / "out")]
+    done = subprocess.run([*limited, *command], capture_output=True)
+    assert (done.returncode, done.stderr) == (1, b"partitionproof: cannot write the output: File too large\n")
 
 
 def test_closed_pipe_and_interrupt():

@@ -55,7 +55,7 @@ The same test showed a limit. Of the three writers, the first one named was give
 
 ## 5. Test results
 
-On macOS 27 on Apple silicon, `pytest` in a fresh clone: 104 passed, which is 85 tests of the program and 19 runs
+On macOS 27 on Apple silicon, `pytest` in a fresh clone of commit d5cf316: 104 passed, which is 85 tests of the program and 19 runs
 of the fault suite (18 faults, each caught, and one unbroken copy). Run with Python 3.10 and 3.14.
 
 The first run of the fault suite found three gaps in the tests. A record without its last newline and the counts per
@@ -63,7 +63,24 @@ partitioner were not checked, and one condition in the search made no difference
 
 Not run yet: Linux, and CI on GitHub.
 
-## 6. Left out
+## 6. Independent review, first round
+
+The review of commit d5cf316 confirmed the hashes, the parser and the bound for unrelated keys. It found:
+
+- `--plan` used the first of several partitioners that agree today, even when they differ at the new count. Wrong for
+  190 of 400 keys in its example. The plan is now refused, or states its assumption when only a variant without a
+  known client differs.
+- Sequential binary integers placed by a rule such as `(id + 1) % 2` were named fnv1a. Plain rules on the number are
+  now tried too. `docs/how-it-works.md` has the measurements.
+- `--plan` counted every key that was already split as moving: 303 of 400 instead of 206. It now compares the
+  partition of new records today with the one after the change.
+- "These date from before it grew" was a guess. The output now names three possible causes.
+- Closed standard output gave a traceback, and a full disk was reported as an unreadable export.
+
+Every new test failed before its fix. A first version of the number rule was too wide: it also took away 92 correct
+names, because knowing whether a partition is odd or even does not explain the partition.
+
+## 7. Left out
 
 Comparing two topics for a join (run it on both and compare the names), key encodings, other clients' own hashes,
 and repair.

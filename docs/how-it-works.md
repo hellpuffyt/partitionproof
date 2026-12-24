@@ -18,14 +18,30 @@ all placements.
 The search is quick when a name fits. The worst case, a topic that nothing explains, took 2 seconds with 1,000
 partitions and 26 with 10,000, which is the highest count accepted.
 
+## Keys that are numbers
+
+The bound in step 2 assumes that a wrong hash scatters the keys. That is not so for FNV-1a and binary integers: its
+lowest bits depend only on the lowest bits of each byte. With 2 partitions, `(id + 1) % 2` on the ids 0 to 199 as
+four bytes fits FNV-1a perfectly.
+
+So every match is also compared with plain rules. If all keys are decimal text, or have one common length of up to
+32 bytes, they are read as numbers. The match is dropped if one of these rules explains at least as many placements:
+
+- every remainder of the number has its own partition, for any divisor up to the partition count
+- the partition counts up or down with the number, from any start
+
+In a trial, five rules on ids in six encodings gave no name in 1,440 topics. Before this check, 70 of them got an
+FNV-1a name. The cost: of 432 topics really written with an FNV-1a variant and binary integer keys, 70 now get no
+answer. No topic written with murmur2 or CRC32 lost its name.
+
 ## Smaller partition counts
 
 When partitions are added, old records stay where they were. They still fit the old count, so the output shows
 the same partitioner twice, for example `murmur2 % 6` and `murmur2 % 12`. About half of the old records fit both
 in that case, and are counted as "writer unknown".
 
-A producer with old metadata can also use the old count for some minutes after a change. The dates show which it
-was.
+Growth is not the only cause. A producer can have the old count fixed in its settings, or use old metadata for some
+minutes after a change. The number given with `--partitions` can also be wrong. The dates help to tell them apart.
 
 ## Names that cannot be told apart
 
@@ -35,6 +51,9 @@ The output then says "gives the same partitions here".
 Three combinations are tried although no client is known to ship them: `crc32-mask`, `murmur2-unsigned` and
 `murmur2-abs`. Without them, a home-made partitioner of that kind would look like murmur2 or crc32 with many
 unexplained keys.
+
+This matters for `--plan`, because two such candidates can disagree at the new count. If both ship with a client,
+there is no plan. If one does not, the plan follows the known one and says for how many keys the other would differ.
 
 ## kafkajs-legacy
 

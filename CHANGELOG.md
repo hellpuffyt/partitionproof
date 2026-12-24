@@ -8,4 +8,6 @@ First version.
   kafkajs hash.
 - Lists keys that are in more than one partition, and which partitioner explains each place.
 - `--plan` lists the keys that would move with more partitions.
+- `--plan` refuses when two known partitioners fit today but differ at the new count.
+- Gives no name when a plain rule on numbered keys, such as `id % 4`, explains the topic as well as a hash.
 - `--json` for scripts. Exit codes 0, 1, 2 and 3.
