@@ -109,7 +109,9 @@ well, no hash is named.
 - **It sees bytes.** The number 42 as text and as four bytes are two different keys.
 - **Binary keys with a running number are the hard case.** Sarama's FNV-1a and a rule such as `id % 4` can place
   them alike, above all with 2, 4, 8 or 16 partitions. The tool then gives no answer, even if it was Sarama. A
-  number packed in a way it does not recognise, such as an Avro key, can still lead to a wrong FNV-1a name.
+  wrong name is still possible, mostly FNV-1a, or CRC32 with 2 partitions. This happens when the rule uses other bits
+  of the number, such as `(id >> 2) % 2`, or when the number is packed in a way the tool does not recognise, such as
+  an Avro key.
 - **It cannot plan when two clients fit.** If known partitioners agree today but not at the new count, `--plan`
   refuses and names them. If only a variant that no client ships differs, it says for how many keys.
 - **It repairs nothing.** To fix a topic, set one partitioner in every producer, then copy the records to a new

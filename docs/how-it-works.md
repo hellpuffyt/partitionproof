@@ -34,6 +34,9 @@ In a trial, five rules on ids in six encodings gave no name in 1,440 topics. Bef
 FNV-1a name. The cost: of 432 topics really written with an FNV-1a variant and binary integer keys, 70 now get no
 answer. No topic written with murmur2 or CRC32 lost its name.
 
+The check knows only these rules. Four-byte ids 0 to 199 placed by `(id >> 2) % 2` are still named crc32, with exit
+code 0.
+
 ## Smaller partition counts
 
 When partitions are added, old records stay where they were. They still fit the old count, so the output shows
