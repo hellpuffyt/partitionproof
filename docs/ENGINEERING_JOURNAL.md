@@ -80,6 +80,12 @@ The review of commit d5cf316 confirmed the hashes, the parser and the bound for 
 Every new test failed before its fix. A first version of the number rule was too wide: it also took away 92 correct
 names, because knowing whether a partition is odd or even does not explain the partition.
 
+After these fixes, commit 2f3f336 was tested in two fresh clones on macOS, one with Python 3.10 and one with 3.14. In
+each, all 122 tests of the program and all 27 runs of the fault suite passed (26 faults and one unbroken copy).
+
+The second review found that a wrong name is still possible: ids placed by `(id >> 2) % 2` are named crc32. This is
+documented as a limit.
+
 ## 7. Left out
 
 Comparing two topics for a join (run it on both and compare the names), key encodings, other clients' own hashes,
