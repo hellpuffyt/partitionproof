@@ -1,0 +1,24 @@
+name: Wrong or missing partitioner
+description: partitionproof named the wrong partitioner, missed one, or failed
+labels: [bug]
+body:
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Remove private keys first.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What wrote the topic, and how do you know?
+      description: Client, version, and its partitioner setting.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: How did you export the keys?
+    validations:
+      required: true

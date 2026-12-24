@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "partitionproof"
+description = "Names the partitioner that wrote a Kafka topic, and lists the keys that ended up in more than one partition"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Hellpuff" }]
+keywords = ["kafka", "partitioner", "murmur2", "crc32", "librdkafka", "co-partitioning", "message-ordering"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Debuggers",
+  "Topic :: System :: Distributed Computing",
+]
+dependencies = []
+dynamic = ["version"]
+
+[project.optional-dependencies]
+dev = ["mypy==1.19.1", "pytest==9.0.3", "ruff==0.14.10"]
+
+[project.scripts]
+partitionproof = "partitionproof.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "partitionproof.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+"tools/*" = ["S"]
+"examples/*" = ["S"]
+
+[tool.mypy]
+strict = true
+files = ["src/partitionproof"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
